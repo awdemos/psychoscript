@@ -1,12 +1,8 @@
 # psychoscript
 
-A confined, resumable JavaScript interpreter. Programs are compiled to bytecode and run on a VM with no ambient
-access: no file system, network, process or timers. The only way a program reaches the outside world is through the
-host functions you give it. A run can be suspended while it waits, saved to bytes, and resumed later, in the same
-process or another one, with the same result.
+A confined, resumable JavaScript interpreter. Programs are compiled to bytecode and run on a VM with no ambient access: no file system, network, process or timers. The only way a program reaches the outside world is through the host functions you give it. A run can be suspended while it waits, saved to bytes, and resumed later, in the same process or another one, with the same result.
 
-Use it to run code you don't fully trust (from a model, a user, a plugin) against an API you control, and to keep
-long-running programs alive across restarts.
+Use it to run code you don't fully trust (from a model, a user, a plugin) against an API you control, and to keep long-running programs alive across restarts.
 
 ## Install
 
@@ -15,8 +11,7 @@ npm install psychoscript
 bun add psychoscript
 ```
 
-Requires Node ≥ 24 or Bun ≥ 1.4. The API is Promise-based and has no dependency on Effect;
-`psychoscript/effect` offers the same API over [Effect](https://effect.website) (see [Using Effect](#using-effect)).
+Requires Node 24 or newer, or Bun 1.4 or newer. Every snippet below runs under one of those two. The API is Promise-based and has no dependency on Effect; `psychoscript/effect` offers the same API over [Effect](https://effect.website) (see [Using Effect](#using-effect)).
 
 ## Quick start
 
@@ -34,13 +29,9 @@ console.log(JSON.stringify(result))
 // {"ok":true,"value":[42,[2,3,4]],"metadata":null}
 ```
 
-A result is `{ ok: true, value }` or `{ ok: false, error: { kind, message, suggestions? } }`, plus `logs` from
-`console`, `warnings`, and the run's `metadata`. The value crosses as `JSON.stringify` would serialize it (details in
-[`interpreter-support.md`](interpreter-support.md)).
+A result is `{ ok: true, value }` or `{ ok: false, error: { kind, message, suggestions? } }`. It can also carry `logs` (whatever the program wrote with `console`), `warnings`, and the run's `metadata`, which are absent from the printed examples above because those runs produced none. The value crosses as `JSON.stringify` would serialize it (details in [`interpreter-support.md`](interpreter-support.md)).
 
-`execute(code, { signal })` and `program.run({ signal })` stop when the signal aborts: every host call's `call.signal`
-aborts, and the run rejects with a `DOMException` named `"AbortError"` (its `cause` is the signal's reason). A host
-call that ignores its signal is not waited for.
+`execute(code, { signal })` and `program.run({ signal })` stop when the signal aborts: every host call's `call.signal` aborts, and the run rejects with a `DOMException` named `"AbortError"` (its `cause` is the signal's reason). A host call that ignores its signal is not waited for.
 
 ```ts
 import { Host, Runtime } from "psychoscript"
@@ -77,8 +68,7 @@ AbortError user cancelled
 
 ## Suspend and resume
 
-`runtime.program(code)` gives a run you control: `run()` runs it, and `suspend()` stops it and returns its state.
-`toBytes` and `fromBytes` turn that state into bytes and back; `runtime.resume` continues it.
+`runtime.program(code)` gives a run you control: `run()` runs it, and `suspend()` stops it and returns its state. `toBytes` and `fromBytes` turn that state into bytes and back; `runtime.resume` continues it.
 
 ```ts
 import { Host, Runtime, fromBytes, toBytes } from "psychoscript"
@@ -111,41 +101,27 @@ const runtime = Runtime.make({
 })
 const result = await runtime.resume(fromBytes(bytes)).run()
 console.log(JSON.stringify(result))
-// saved 5402 bytes
+// saved <n> bytes   (the exact size depends on the build)
 // {"ok":true,"value":60,"metadata":null}
 ```
 
-The aborted call to `fetchNumber(2)` runs again on resume with the same `call.key`, which is why it is marked
-`idempotent`. Without that, `suspend()` rejects with a `SuspendError` while the call is in progress, and the run goes
-on. A snapshot records the build that wrote it (package version plus a hash of the opcodes, prelude, codecs and
-built-ins); resuming it in another build, or from malformed bytes, rejects with a `SnapshotError`.
-`suspend({ maxBytes })` caps the snapshot size.
+The aborted call to `fetchNumber(2)` runs again on resume with the same `call.key`, which is why it is marked `idempotent`. Without that, `suspend()` rejects with a `SuspendError` while the call is in progress, and the run goes on. A snapshot records the build that wrote it (package version plus a hash of the compiled instruction stream, the startup script, the value converters and the built-in objects); resuming it in another build, or from malformed bytes, rejects with a `SnapshotError`. `suspend({ maxBytes })` caps the snapshot size.
 
 ## Host functions
 
-`globals` is called for each run (and again on resume) with the `Run`: its `id`, and `metadata`, JSON the host keeps
-with the run. It returns the program's globals; they shadow built-ins of the same name, and plain objects of host
-functions act as namespaces (`fs.read(...)`). Arguments reach the host as copies, and results are copied back.
+`globals` is called for each run (and again on resume) with the `Run`: its `id`, and `metadata`, JSON the host keeps with the run. It returns the program's globals; they shadow built-ins of the same name, and plain objects of host functions act as namespaces (`fs.read(...)`). Arguments reach the host as copies, and results are copied back.
 
-- **`Host.fn(f, options)`**: `f(args, call)` returns a value or a Promise, or throws. `call` has the call's `key`, a
-  `signal`, and `suspending()`. `options.type`:
+- **`Host.fn(f, options)`**: `f(args, call)` returns a value or a Promise, or throws. `call` has the call's `key`, a `signal`, and `suspending()`. `options.type`:
   - `"sync"` (default): the program waits for the result.
-  - `"async"`: the program gets a promise at once. Add `idempotent: true` if it is safe to run twice, so the run can
-    be suspended while the call is in progress.
+  - `"async"`: the program gets a promise at once. Add `idempotent: true` if it is safe to run twice, so the run can be suspended while the call is in progress.
   - `"sync-thenable"`: like `sync`, but an object result can also be awaited.
 
-  `constructible: true` allows `new`; `takesFunctions: true` lets it receive functions it returned earlier;
-  `snapshot: { encode, decode }` keeps functions inside its results across a resume.
-- **`Host.durableFn({ start, wait, cancel })`**: work that keeps running across a suspend. `start` returns JSON kept in
-  the snapshot; `wait(data)` gets the result (again after a resume); `cancel(data)` runs if the run ends without it.
-- **`Host.namespace({ keys, resolve })`**: a lazy object for large catalogs. `resolve(path)` returns the function for
-  `ns.a.b(...)`, or `Host.missing(message, suggestions)`.
+  `constructible: true` allows `new`; `takesFunctions: true` lets it receive functions it returned earlier; `snapshot: { encode, decode }` keeps functions inside its results across a resume.
+- **`Host.durableFn({ start, wait, cancel })`**: work that keeps running across a suspend. `start` returns JSON kept in the snapshot; `wait(data)` gets the result (again after a resume); `cancel(data)` runs if the run ends without it.
+- **`Host.namespace({ keys, resolve })`**: a lazy object for large catalogs. `resolve(path)` returns the function for `ns.a.b(...)`, or `Host.missing(message, suggestions)`.
 - **`Host.fail(kind, message, suggestions)`**: throw it to give the program an error with your own `kind`.
-- **`StreamingResponse`**: return `new StreamingResponse(response)` to give the program a `Response`-like object whose
-  body streams (`text()`, `json()`, `bytes()`, `clone()`, `body` readers, `for await`).
-- **`translate`** (runtime option): what happens to a program function or promise inside an argument. By default both
-  fail the call; `{ functions: "drop", promises: "await" }` drops functions (as `JSON.stringify` does) and awaits
-  promises.
+- **`StreamingResponse`**: return `new StreamingResponse(response)` to give the program a `Response`-like object whose body streams (`text()`, `json()`, `bytes()`, `clone()`, `body` readers, `for await`).
+- **`translate`** (runtime option): what happens to a program function or promise inside an argument. By default both fail the call; `{ functions: "drop", promises: "await" }` drops functions (as `JSON.stringify` does) and awaits promises.
 
 ```ts
 import { Host, Runtime } from "psychoscript"
@@ -193,10 +169,7 @@ await run("while (true) {}")
 npm install psychoscript effect
 ```
 
-`psychoscript/effect` exports the same names with an Effect API: `execute`, `program(...).run()`, `suspend()` and
-`resume(...).run()` are Effects, host functions may also return Effects (whose requirements become the runtime's
-services), and `Host.durableFn` takes Effect `start`, `wait` and `cancel`. Interrupting a run interrupts its host
-calls.
+`psychoscript/effect` exports the same names with an Effect API: `execute`, `program(...).run()`, `suspend()` and `resume(...).run()` are Effects, host functions may also return Effects (whose requirements become the runtime's services), and `Host.durableFn` takes Effect `start`, `wait` and `cancel`. Interrupting a run interrupts its host calls.
 
 ```ts
 import { Context, Effect, Fiber } from "effect"
@@ -237,8 +210,7 @@ await Effect.runPromise(
 host call interrupted
 ```
 
-A host function's `Host.fail` reaches the program as a catchable error with your `kind`; other typed failures and
-defects become an `ExecutionFailure`.
+A host function's `Host.fail` reaches the program as a catchable error with your `kind`; other failures raised through Effect (typed failures and defects) become an `ExecutionFailure`.
 
 ## Limits
 
@@ -249,84 +221,53 @@ defects become an `ExecutionFailure`.
 | `timeoutMs`      | none    | Active time a run may take, summed across resumes; checked between VM steps.                 |
 | `maxOutputBytes` | none    | UTF-8 bytes kept from the result and logs (warnings get an equal budget); the rest is cut.    |
 
-Fixed caps: a string at most 2^24 characters, an array at most 10,000,000 elements, at most 10,000 pending promises,
-and values nested at most 32 deep when they cross to or from the host. Exceeding one throws a `RangeError` in the
-program. There is no separate memory or step-count limit: bound runs with `timeoutMs`.
+Fixed caps: a string at most 2^24 characters, an array at most 10,000,000 elements, at most 10,000 pending promises, and values nested at most 32 deep when they cross to or from the host. Exceeding one throws a `RangeError` in the program. There is no separate memory or step-count limit: bound runs with `timeoutMs`.
 
 ## Security model
 
-- **No ambient I/O.** No `fetch`, `fs`, `process`, timers or host-engine globals; everything outside the program is a
-  host function you passed.
+- **No ambient I/O.** No `fetch`, `fs`, `process`, timers or host-engine globals; everything outside the program is a host function you passed.
 - **No dynamic code.** No `eval`, `Function` constructor or `with`; programs are strict mode only.
-- **No prototype mutation.** No `Object.setPrototypeOf`, `__proto__` assignment, legacy accessors, `Proxy` or
-  `Reflect`, so a program can't change how built-ins behave.
-- **Bounded.** Time via `timeoutMs`, output via `maxOutputBytes`, and the caps above. A single regular-expression
-  match runs on the host engine and can't be interrupted, so a pathological pattern can run long.
-- **Checked snapshots.** A snapshot is validated on resume against the build that wrote it. Store snapshots as you
-  would code: whoever can edit one controls the resumed run.
+- **No prototype mutation.** No `Object.setPrototypeOf`, `__proto__` assignment, legacy accessors, `Proxy` or `Reflect`, so a program can't change how built-ins behave.
+- **Bounded.** Time via `timeoutMs`, output via `maxOutputBytes`, and the caps above. A single regular-expression match runs on the host engine and can't be interrupted, so a pathological pattern can run long.
+- **Checked snapshots.** A snapshot is validated on resume against the build that wrote it. Store snapshots as you would code: whoever can edit one controls the resumed run.
+
+[Not supported](#not-supported) lists the rest of the surface that is deliberately left out.
 
 ## Language
 
-Modern strict-mode JavaScript: `let`/`const`, destructuring, spread, arrow, async and generator functions (including
-async generators and `for await`), classes (fields, static members, getters and setters, `extends`, `super`), object
-literal getters and setters, labels, `try`/`finally`, top-level `await` and `return`, and `import`/`require` of host
-globals by module name. Built-ins: `Object`, `Array`, `String`, `Number`, `BigInt`, `Math`, `JSON`, `Date`, `RegExp`, `Map`,
-`Set`, `Promise`, `Iterator` helpers, errors, `URL`, `URLSearchParams`, `Headers`, `TextEncoder`/`TextDecoder`,
-`atob`/`btoa`, `structuredClone`, `crypto.randomUUID`/`getRandomValues`, `ArrayBuffer`, `Uint8Array`, Node's `Buffer`, and
-`console`.
+Modern strict-mode JavaScript: `let`/`const`, destructuring, spread, arrow, async and generator functions (including async generators and `for await`), classes (fields, static members, getters and setters, `extends`, `super`), object literal getters and setters, labels, `try`/`finally`, top-level `await` and `return`, and `import`/`require` of host globals by module name. Built-ins: `Object`, `Array`, `String`, `Number`, `BigInt`, `Math`, `JSON`, `Date`, `RegExp`, `Map`, `Set`, `Promise`, `Iterator` helpers, errors, `URL`, `URLSearchParams`, `Headers`, `TextEncoder`/`TextDecoder`, `atob`/`btoa`, `structuredClone`, `crypto.randomUUID`/`getRandomValues`, `ArrayBuffer`, `Uint8Array`, Node's `Buffer`, and `console`.
 
 [`interpreter-support.md`](interpreter-support.md) is the detailed support matrix.
 
 ## Not supported
 
-Psychoscript is a language interpreter, not a full JavaScript runtime like Node, Bun, or a browser. Beyond a small set
-of pure-data web/Node helpers (`URL`, `Headers`, `TextEncoder`/`TextDecoder`, `Uint8Array`, `Buffer`, `console`) and a
-Promise microtask scheduler, there is no built-in runtime environment.
+Psychoscript is a language interpreter, not a full JavaScript runtime like Node, Bun, or a browser. Beyond a small set of pure-data web/Node helpers (`URL`, `Headers`, `TextEncoder`/`TextDecoder`, `Uint8Array`, `Buffer`, `console`) and a Promise microtask scheduler, there is no built-in runtime environment.
 
 ### Runtime and execution semantics
 
-- **No timers or persistent event loop.** There is no `setTimeout`, `setInterval`, `setImmediate`, or
-  `queueMicrotask`, and no background event loop that keeps a program alive. A program runs its top-level body to
-  completion and exits; any un-awaited promises or in-flight host calls still pending when it returns are interrupted.
-- **No ambient runtime or I/O APIs.** There is no `fetch`, `fs`, `process`, `AbortController`, `EventTarget`,
-  `Request`/`Response`/`Blob`, `WebSocket`, `Worker`, `crypto.subtle`, `Intl`, or DOM. Anything outside the program
-  must be passed in as a host global.
-- **No module loader or `export`.** `import` and `require` only bind host globals (and configured module aliases) before
-  execution starts. Programs can't load files or packages from disk, and `export` is a syntax error.
-- **No passing program functions to the host (yet).** Host call arguments are copied across the boundary, so guest
-  callbacks can't be passed to host functions today (and host objects aren't classes). Passing program functions to the
-  host will be supported in the future.
+- **No timers or persistent event loop.** There is no `setTimeout`, `setInterval`, `setImmediate`, or `queueMicrotask`, and no background event loop that keeps a program alive. A program runs its top-level body to completion and exits; any un-awaited promises or in-flight host calls still pending when it returns are interrupted.
+- **No ambient runtime or I/O APIs.** There is no `fetch`, `fs`, `process`, `AbortController`, `EventTarget`, `Request`/`Response`/`Blob`, `WebSocket`, `Worker`, `crypto.subtle`, `Intl`, or DOM. Anything outside the program must be passed in as a host global.
+- **No module loader or `export`.** `import` and `require` only bind host globals (and configured module aliases) before execution starts. Programs can't load files or packages from disk, and `export` is a syntax error.
+- **No passing program functions to the host (yet).** Host call arguments are copied across the boundary, so guest callbacks can't be passed to host functions today (and host objects aren't classes). Passing program functions to the host will be supported in the future.
 
 ### Language and standard library
 
 Unsupported syntax fails before the program runs, with a hint.
 
 - **Dynamic code and sloppy mode:** `eval`, `new Function(...)`, `with`, and non-strict mode.
-- **Prototype mutation and metaprogramming:** `Object.setPrototypeOf`, `__proto__` assignment, legacy
-  `__defineGetter__`/`__defineSetter__`, `Proxy`, and `Reflect`.
-- **Class and constructor features:** private members (`#x`), static blocks, and `new` on plain functions (only classes
-  and host functions marked `constructible` can be constructed).
-- **Symbols:** `Symbol()` (only `Symbol.iterator`, `Symbol.asyncIterator`, `Symbol.toPrimitive`, and
-  `Symbol.toStringTag` exist).
-- **Binary and weak-reference built-ins:** typed arrays other than `Uint8Array`, `DataView`, resizable or shared
-  buffers, `WeakRef`, and `FinalizationRegistry`.
+- **Prototype mutation and metaprogramming:** `Object.setPrototypeOf`, `__proto__` assignment, legacy `__defineGetter__`/`__defineSetter__`, `Proxy`, and `Reflect`.
+- **Class and constructor features:** private members (`#x`), static blocks, and `new` on plain functions (only classes and host functions marked `constructible` can be constructed).
+- **Symbols:** `Symbol()` (only `Symbol.iterator`, `Symbol.asyncIterator`, `Symbol.toPrimitive`, and `Symbol.toStringTag` exist).
+- **Binary and weak-reference built-ins:** typed arrays other than `Uint8Array`, `DataView`, resizable or shared buffers, `WeakRef`, and `FinalizationRegistry`.
 - **TypeScript syntax:** programs must be plain JavaScript.
 
 ## Determinism
 
-Runs are deterministic except for built-ins that read the host engine: `Math.random()`, `Date.now()` and `new Date()`
-with no arguments, and `crypto.randomUUID()`/`crypto.getRandomValues()`. There is no option to seed them. A host
-that needs reproducible runs can shadow them, since globals replace built-ins of the same name (for example a `Math`
-global whose `random` is a seeded `Host.fn`); the replacement is the whole object, so it must provide every member
-the program uses.
+Runs are deterministic except for built-ins that read the host engine: `Math.random()`, `Date.now()` and `new Date()` with no arguments, and `crypto.randomUUID()`/`crypto.getRandomValues()`. There is no option to seed them. A host that needs reproducible runs can shadow them, since globals replace built-ins of the same name (for example a `Math` global whose `random` is a seeded `Host.fn`); the replacement is the whole object, so it must provide every member the program uses.
 
 ## test262
 
-The interpreter is tested against [test262](https://github.com/tc39/test262) at a pinned revision (`250f204f`, in
-`test/test262/manifest.json`). The files aren't committed and CI doesn't run them yet: sync a local checkout (see
-[`test/test262/README.md`](test/test262/README.md)) and run `bun test test/test262.test.ts`. The sync leaves out
-features that are out of scope by design (prototype mutation, `Proxy`, `eval`, sloppy mode and others). Of the
-22,469 files it keeps, 19,802 pass and 2,667 are skipped as known gaps (`test/test262/skipped.txt`), with no failures.
+The interpreter is tested against [test262](https://github.com/tc39/test262) at a pinned revision, recorded in `test/test262/manifest.json`. The test262 files aren't committed and CI doesn't run them yet: sync a local checkout and run `bun test test/test262.test.ts`. The sync leaves out features that are out of scope by design (prototype mutation, `Proxy`, `eval`, sloppy mode and others). Which files are kept, and which are skipped as known gaps (`test/test262/skipped.txt`), is recorded in those files rather than quoted here.
 
 ## Development
 
@@ -335,13 +276,11 @@ bun install
 bun run check            # typecheck, tests, and a packed-tarball check; run before pushing
 bun run test:roundtrip   # tests that also save and restore state mid-run
 bun run bench
-bun run build            # dist/
-bun run script/sync-test262.ts ~/development/test262 && bun test test/test262.test.ts
+bun run build            # compiles the package
 ```
 
-A Rust implementation of the language lives in [`rust/`](rust/README.md).
+A Rust implementation of the language lives in [`rust/`](rust/README.md); it needs a Rust toolchain, and `rust/README.md` covers building and testing it.
 
 ## License
 
-MIT. Files under `test/test262` come from test262 under its own license (`test/test262/LICENSE.test262`), and
-`test/LICENSE.wpt` covers adapted web-platform-tests.
+MIT. Files under `test/test262` come from test262 under its own license (`test/test262/LICENSE.test262`), and `test/LICENSE.wpt` covers adapted web-platform-tests.
